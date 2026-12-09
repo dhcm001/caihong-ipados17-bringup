@@ -1,5 +1,8 @@
 name: kernel
 
+# Temporary public mirror: same build as the private repository, run here only to
+# use public-repository runner minutes while the private quota is exhausted.
+#
 # Builds the XNU kernel for caihong on a macOS runner. This is the step that
 # needs Xcode, which is why it lives in Actions instead of on a Windows host.
 #
