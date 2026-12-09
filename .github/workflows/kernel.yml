@@ -26,7 +26,10 @@ permissions:
 
 jobs:
   kernel:
-    runs-on: macos-latest
+    # macOS arm64 hosted runners repeatedly failed to pick jobs up for this
+    # repository, so pin the Intel image; the kernel target is still ARM64 and
+    # every toolchain check below is about versions, not the host architecture.
+    runs-on: macos-26-intel
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
