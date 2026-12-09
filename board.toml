@@ -43,12 +43,10 @@ windows = [
   { name = "SystemOS", component = "Cryptex1,SystemOS" },
 ]
 
-[unixnu]
-# Dedicated partition that carries this port's payload plus the root windows.
-# 21,475,864,576 bytes, type AF00, 1 MiB aligned.
-first_lba = 56062720       # 0x3575c80
-last_lba = 61305850        # 0x3a7f87a
-lba_bytes = 4096
+# The dedicated partition that carries this port's payload plus the root windows
+# is "unixnu": 56,062,720..61,305,850 (4096 B LBAs), 21,475,864,576 bytes, type
+# AF00, 1 MiB aligned. It is not a [userdata] extent, so it stays a comment: the
+# build schema only knows the userdata table and would reject an unknown one.
 
 [kernel]
 defconfig = "caihong_defconfig"

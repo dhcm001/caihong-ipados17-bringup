@@ -81,6 +81,28 @@ jobs:
             fi
           done
 
+      - name: Bootstrap the kernel tree
+        working-directory: unixnu
+        env:
+          # prepare-xnu-source.py pulls Apple sources from the GitHub API, which
+          # rate limits unauthenticated requests from shared runner addresses.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Chicken and egg: build-sheng-ufs binds IOBlockStorageDevice to
+          # addresses read out of the prelinked original kext, so the prelink
+          # needs a kernel binary while the kernel link needs that archive.
+          # The first pass is expected to stop at the storage archive; only the
+          # kernel binary it leaves behind is consumed by the prelink.
+          kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          ./unixnu build kernel -D ../device -j "$(sysctl -n hw.ncpu)" || true
+          test -f "$kernel"
+          echo "bootstrap kernel: $(stat -f %z "$kernel") bytes"
+
+      - name: Prelink against the IPSW
+        if: ${{ inputs.ipsw != '' }}
+        working-directory: unixnu
+        run: ./unixnu build prelink -D ../device --ipsw "${{ inputs.ipsw }}"
+
       - name: Build the kernel
         working-directory: unixnu
         env:
@@ -103,11 +125,6 @@ jobs:
           echo "--- kernel strings ---"
           strings "$kernel" | grep -c "rootvp not authenticated" || true
           strings "$kernel" | grep -q "rootauth: no sealed root" && echo "root auth bypass present"
-
-      - name: Prelink against the IPSW
-        if: ${{ inputs.ipsw != '' }}
-        working-directory: unixnu
-        run: ./unixnu build prelink -D ../device --ipsw "${{ inputs.ipsw }}"
 
       - name: Point AMFI at the board PMGR stand-in
         working-directory: unixnu
