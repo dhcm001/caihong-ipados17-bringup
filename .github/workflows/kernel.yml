@@ -111,15 +111,6 @@ jobs:
             fi
           done
 
-      - name: Prebuild the sheng PMGR archive
-        working-directory: unixnu
-        run: |
-          # bsd_init calls sheng_pmgr_run() as soon as CONFIG_XNU_SHENG_PMGR is
-          # on, so the bootstrap link needs the archive before the archive step
-          # that normally builds it can run.
-          cd out/caihong/tree
-          python3 scripts/build-sheng-platform-power.py
-
       - name: Bootstrap the kernel tree
         working-directory: unixnu
         env:

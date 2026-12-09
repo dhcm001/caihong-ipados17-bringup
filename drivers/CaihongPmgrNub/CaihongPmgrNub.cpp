@@ -47,3 +47,13 @@ CaihongPMGRN::start (IOService *provider)
 // pointer of the same type. Nothing ever assigns it because "platform-sleep" is
 // not passed, so ml_arm_sleep keeps its sleep-disabled path.
 extern "C" void (*arm64_platform_sleep_hook) (boolean_t boot_cpu) = nullptr;
+
+// The payload step refuses a native UFS root kernel unless the kernel defines
+// this symbol, and CONFIG_XNU_SHENG_PMGR would make bsd_init call it from the
+// bootstrap link, where no archive is linked yet. Defining it here keeps the
+// symbol in the kernel without that config: nothing calls it, because this SoC
+// has no Apple PMGR block; the PMGR stand-in above is what AMFI looks up.
+extern "C" void
+sheng_pmgr_run (void)
+{
+}

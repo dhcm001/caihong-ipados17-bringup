@@ -31,9 +31,7 @@ CONFIG_XNU_NATIVE_MOBILE_DISPLAY=n
 # supply the probe symbol the bootstrap link already needs.
 
 CONFIG_XNU_NATIVE_ADRENO=n
-CONFIG_XNU_SHENG_PMGR=y
-# The payload gate requires _sheng_pmgr_run for a native UFS root kernel;
-# package/ShengPlatformPower.c supplies an empty one (no Apple PMGR here).
+CONFIG_XNU_SHENG_PMGR=n
 
 CONFIG_XNU_VERIFIED_ROOT_PROBE=n
 CONFIG_XNU_OWNER_ROOT_AUDIT=n
