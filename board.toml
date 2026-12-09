@@ -140,7 +140,7 @@ timeout = 3
 # the unixnu partition. 512 MiB is the smallest prefix that leaves room for the
 # real 3.3 GB SystemOS window inside the 21,475,864,576-byte partition, so the
 # manifest position stays valid when the placeholder is replaced.
-kernel_args = ["-v", "native-ufs-root=1", "native-ufs-root-offset-mib=512",
+kernel_args = ["-v", "pmgr=2", "native-ufs-root=1", "native-ufs-root-offset-mib=512",
                "native-ufs-allow-unverified=1", "amfi_get_out_of_my_way=1"]
 
 [payload.adt]
