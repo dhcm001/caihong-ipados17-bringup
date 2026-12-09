@@ -40,3 +40,10 @@ CaihongPMGRN::start (IOService *provider)
   IOLog ("CaihongPMGRN: PMGR stand-in registered\n");
   return true;
 }
+
+// ArmCpu (drivers/ArmCpu) reaches an optional platform-sleep hook through a weak
+// reference to this pointer. Upstream expects a platform-power archive to define
+// it; this port has no SoC sleep support, so the board driver defines a null
+// pointer of the same type. Nothing ever assigns it because "platform-sleep" is
+// not passed, so ml_arm_sleep keeps its sleep-disabled path.
+extern "C" void (*arm64_platform_sleep_hook) (boolean_t boot_cpu) = nullptr;
