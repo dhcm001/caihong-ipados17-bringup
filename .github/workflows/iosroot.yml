@@ -13,6 +13,10 @@ on:
       size_gib:
         description: image size in GiB
         default: '16'
+      build_dynamic_probe:
+        description: Build the existing lilac-xnu hello_dyn as a separate diagnostic artifact
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -73,10 +77,17 @@ jobs:
           set -euxo pipefail
           R=/Volumes/iOSRoot
           dsc=private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld
-          sudo mkdir -p "$R/System/Library/Caches/com.apple.dyld"
-          for f in "$R/$dsc"/*; do
-            [ -e "$f" ] || continue
-            sudo ln "$f" "$R/System/Library/Caches/com.apple.dyld/${f##*/}" || true
+          dest=System/Library/Caches/com.apple.dyld
+          for dir in System System/Library System/Library/Caches "$dest"; do
+            test ! -L "$R/$dir" || { echo "unexpected symlink: $dir" >&2; exit 1; }
+            sudo mkdir -p "$R/$dir"
+          done
+          for src in "$R/$dsc"/dyld_shared_cache_arm64*; do
+            test -f "$src" && test ! -L "$src" || { echo "missing or invalid cache: $src" >&2; exit 1; }
+            dst="$R/$dest/${src##*/}"
+            if ! test -e "$dst" && ! test -L "$dst"; then
+              sudo ln "$src" "$dst"
+            fi
           done
           (cd "$R/private/preboot/Cryptexes/OS" && sudo find . ! -type d ! -path './System/Library/Caches/com.apple.dyld/*') |
           while IFS= read -r f; do
@@ -87,7 +98,6 @@ jobs:
               if sudo test -L "$src"; then sudo cp -P "$src" "$R/$f"; else sudo ln "$src" "$R/$f"; fi
             fi
           done
-          sudo ls -ln "$R/System/Library/Caches/com.apple.dyld" | head -5
 
       - name: Normalise ownership of the system trees
         run: |
@@ -95,6 +105,39 @@ jobs:
           R=/Volumes/iOSRoot
           for d in System usr bin sbin Applications Library private/preboot; do
             sudo chown -R 0:0 "$R/$d" || true
+          done
+
+      - name: Read back the boot binaries and complete SystemOS cache set
+        run: |
+          set -euxo pipefail
+          R=/Volumes/iOSRoot
+          hdiutil detach "$R"
+          hdiutil attach -nobrowse -readonly -imagekey diskimage-class=CRawDiskImage -mountpoint "$R" root.img
+          OS=/tmp/os
+          SYSOS=/tmp/sysos
+          dsc=System/Library/Caches/com.apple.dyld
+          for f in usr/lib/dyld sbin/launchd; do
+            test -s "$R/$f"
+            test ! -L "$R/$f"
+            sudo cmp "$OS/$f" "$R/$f"
+          done
+          if ! test -s "$SYSOS/$dsc/dyld_shared_cache_arm64" && ! test -s "$SYSOS/$dsc/dyld_shared_cache_arm64e"; then
+            echo 'No primary arm64/arm64e dyld cache in pinned SystemOS' >&2
+            exit 1
+          fi
+          for src in "$SYSOS/$dsc"/dyld_shared_cache_arm64*; do
+            name=${src##*/}
+            for dst in "$R/$dsc/$name" "$R/private/preboot/Cryptexes/OS/$dsc/$name"; do
+              test -f "$dst" && test -s "$dst" && test ! -L "$dst" || { echo "missing or invalid: $dst" >&2; exit 1; }
+            done
+            sudo cmp "$src" "$R/$dsc/$name"
+            cryptex="$R/private/preboot/Cryptexes/OS/$dsc/$name"
+            if ! test "$R/$dsc/$name" -ef "$cryptex"; then
+              sudo cmp "$src" "$cryptex"
+            fi
+          done
+          for dst in "$R/$dsc"/dyld_shared_cache_arm64*; do
+            test -f "$SYSOS/$dsc/${dst##*/}" || { echo "unexpected cache: $dst" >&2; exit 1; }
           done
 
       - name: Report the volume identity
@@ -122,12 +165,40 @@ jobs:
           gzip -1 root.img
           ls -lh root.img.gz
 
-      - name: Upload
+      - name: Upload the checked root image
         uses: actions/upload-artifact@v4
         with:
           name: iosroot
           path: |
             root.img.gz
             volume-uuid.txt
+          if-no-files-found: error
           compression-level: 0
+          retention-days: 3
+
+      - name: Build the existing lilac-xnu dynamic probe
+        if: ${{ inputs.build_dynamic_probe }}
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 3 -o hello_dyn.c \
+            https://raw.githubusercontent.com/UE-DND/lilac-xnu/6202f11b46d8c3f2bb21f0360109b2fb9dfca8a8/sources/hakios/userland/src/hello_dyn.c
+          test "$(git hash-object hello_dyn.c)" = 1bf166278c2b3af92242a333cb02c447b9ce7008
+          xcrun --sdk iphoneos clang -target arm64-apple-ios17.0 -O1 hello_dyn.c -o hello_dyn
+          test "$(xcrun lipo -archs hello_dyn)" = arm64
+          xcrun otool -l hello_dyn > hello_dyn.macho.txt
+          xcrun otool -L hello_dyn >> hello_dyn.macho.txt
+          grep -F 'name /usr/lib/dyld ' hello_dyn.macho.txt
+          grep -F '/usr/lib/libSystem.B.dylib ' hello_dyn.macho.txt
+          shasum -a 256 hello_dyn > hello_dyn.sha256
+
+      - name: Upload the standalone dynamic probe
+        if: ${{ inputs.build_dynamic_probe }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hello-dyn-arm64
+          path: |
+            hello_dyn
+            hello_dyn.macho.txt
+            hello_dyn.sha256
+          if-no-files-found: error
           retention-days: 3

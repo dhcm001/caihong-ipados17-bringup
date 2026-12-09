@@ -32,18 +32,23 @@ fetch = ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustC
 "044-76034-038.dmg" = "b4908cde41d23e6bc05e6af51a2c9eeb00cf0f863a6a18b1600c96a3fd70414f"
 
 [userdata]
-# TODO: read the live GPT on the tablet before flashing anything.
-#   adb shell "cat /proc/partitions"
-#   adb shell "sgdisk --print /dev/block/sda"   (or toybox fdisk -l)
-# first_lba/last_lba are the extents of the partition named "userdata".
-# Do not guess these: a wrong range overwrites an unrelated partition.
-first_lba = 3769068        # 0x3982ec, from the live GPT
-last_lba = 123786234       # 0x760d3fa
+# Extents of the partition named "userdata" on this tablet, read back from the
+# live GPT. The upstream value ended at 123786234, which is past the end of this
+# device's LUN0 and would address another partition.
+first_lba = 3769068        # 0x3982ec, live GPT
+last_lba = 56062719        # 0x3575c7f, after the resize that carved out unixnu
 lba_bytes = 4096
 windows = [
   { name = "OS", component = "OS" },
   { name = "SystemOS", component = "Cryptex1,SystemOS" },
 ]
+
+[unixnu]
+# Dedicated partition that carries this port's payload plus the root windows.
+# 21,475,864,576 bytes, type AF00, 1 MiB aligned.
+first_lba = 56062720       # 0x3575c80
+last_lba = 61305850        # 0x3a7f87a
+lba_bytes = 4096
 
 [kernel]
 defconfig = "caihong_defconfig"
@@ -134,7 +139,12 @@ title = "OnePlus Pad Pro (caihong)"
 dram_size = "0x80000000"           # handoff window, not installed RAM
 panic_screen = true
 timeout = 3
-kernel_args = ["-v", "serial=3"]
+# The UFS root personality is opt-in: without these the kernel never looks at
+# the unixnu partition. 512 MiB is the smallest prefix that leaves room for the
+# real 3.3 GB SystemOS window inside the 21,475,864,576-byte partition, so the
+# manifest position stays valid when the placeholder is replaced.
+kernel_args = ["-v", "native-ufs-root=1", "native-ufs-root-offset-mib=512",
+               "native-ufs-allow-unverified=1", "amfi_get_out_of_my_way=1"]
 
 [payload.adt]
 tool = "scripts/make-caihong-adt.py"
@@ -144,7 +154,7 @@ tool = "scripts/make-caihong-adt.py"
 # policy binds the same value when that path is enabled.
 # Rebuilding the root image changes the HFS+ volume UUID, so update this value and
 # pass the same one as --os-guid, otherwise the kernel will not match the volume.
-root_match_volume_uuid = "366B077F-A4FA-35DF-9A9C-B6A5CAFC8F7E"
+root_match_volume_uuid = "BC8BF692-9690-3ACA-BBC3-4BA5CDF66238"
 chip_id = "0x207"
 owned_memory_size = "0x80000000"
 cpu_regs = "0"

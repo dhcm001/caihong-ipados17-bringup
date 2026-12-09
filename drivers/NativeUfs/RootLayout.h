@@ -104,7 +104,21 @@ static bool findRootLayout (RootLayout *layout, const char **why)
     *why = "GPT entries CRC";
     return false;
   }
-  static const char wanted[] = "userdata";
+  // The reference layout parks the root inside "userdata". This board keeps a
+  // dedicated partition instead, so the default here is "unixnu" and the boot
+  // argument only exists to fall back to the reference name.
+  static const char wantedUserdata[] = "userdata";
+  static const char wantedUnixnu[]   = "unixnu";
+  char wantedName[sizeof (wantedUserdata)] = "unixnu";
+  PE_parse_boot_argn ("native-ufs-root-partition", wantedName, sizeof (wantedName));
+  const char *wanted = wantedUnixnu;
+  unsigned wantedLen = sizeof (wantedUnixnu) - 1;
+  if (wantedName[0] == 'u' && wantedName[1] == 's' && wantedName[2] == 'e' &&
+      wantedName[3] == 'r' && wantedName[4] == 'd' && wantedName[5] == 'a' &&
+      wantedName[6] == 't' && wantedName[7] == 'a' && wantedName[8] == 0) {
+    wanted = wantedUserdata;
+    wantedLen = sizeof (wantedUserdata) - 1;
+  }
   bool found = false;
   for (uint32_t index = 0; index < count; index++) {
     const uint8_t *entry = gScratch + index * 128;
@@ -122,7 +136,7 @@ static bool findRootLayout (RootLayout *layout, const char **why)
       }
     }
     bool match = true;
-    for (unsigned c = 0; c < sizeof (wanted); c++) {
+    for (unsigned c = 0; c < wantedLen; c++) {
       if (entry[56 + 2 * c] != static_cast<uint8_t> (wanted[c]) || entry[57 + 2 * c] != 0) {
         match = false;
         break;

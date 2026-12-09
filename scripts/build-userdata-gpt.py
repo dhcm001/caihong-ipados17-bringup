@@ -57,11 +57,11 @@ def gpt_for(filesystem_bytes, part_guid, label):
     entries_crc = zlib.crc32(bytes(entries)) & 0xFFFFFFFF
     disk_guid = uuid.uuid4()
 
-    def header(current, backup):
+    def header(current, backup, entries_lba):
         block = bytearray(SECTOR)
         struct.pack_into('<8sIIIIQQQQ16sQIII', block, 0, b'EFI PART', 0x00010000, 92, 0, 0,
                          current, backup, 34, total_lba - 34, disk_guid.bytes_le,
-                         2, 128, 128, entries_crc)
+                         entries_lba, 128, 128, entries_crc)
         # The header CRC covers exactly header_size (92) bytes, not the sector.
         crc = zlib.crc32(bytes(block[:92])) & 0xFFFFFFFF
         struct.pack_into('<I', block, 16, crc)
@@ -72,12 +72,12 @@ def gpt_for(filesystem_bytes, part_guid, label):
     mbr[510:512] = b'\x55\xaa'
     prefix = bytearray(34 * SECTOR)
     prefix[0:SECTOR] = mbr
-    prefix[SECTOR:2 * SECTOR] = header(1, total_lba - 1)
+    prefix[SECTOR:2 * SECTOR] = header(1, total_lba - 1, 2)
     prefix[2 * SECTOR:2 * SECTOR + len(entries)] = entries
     # The backup area is 33 sectors: entries then the header at the last LBA.
     trailer = bytearray(33 * SECTOR)
     trailer[0:len(entries)] = entries
-    trailer[32 * SECTOR:33 * SECTOR] = header(total_lba - 1, 1)
+    trailer[32 * SECTOR:33 * SECTOR] = header(total_lba - 1, 1, total_lba - 33)
     return bytes(prefix), bytes(trailer), total_lba * SECTOR
 
 
@@ -131,9 +131,12 @@ def main():
     header = bytearray(4096)
     header[0:8] = b'SHNGROOT'
     struct.pack_into('<IIQ', header, 8, 1, 2, total)
-    struct.pack_into('<32sQQII32s40s', header, 24, b'OS', os_at, window_bytes, 512, 1,
+    # The driver reads the manifest at partition_start + root_offset and then adds
+    # root_offset to each window offset, so the header stores positions measured
+    # from the manifest itself, not from the start of the image.
+    struct.pack_into('<32sQQII32s40s', header, 24, b'OS', os_at - header_at, window_bytes, 512, 1,
                      bytes.fromhex(os_digest), bytes(40))
-    struct.pack_into('<32sQQII32s40s', header, 152, b'SystemOS', systemos_at, systemos_bytes, 512, 1,
+    struct.pack_into('<32sQQII32s40s', header, 152, b'SystemOS', systemos_at - header_at, systemos_bytes, 512, 1,
                      bytes.fromhex(systemos_digest), bytes(40))
     header[4064:] = hashlib.sha256(header[:4064]).digest()
     with args.output.open('r+b') as output:

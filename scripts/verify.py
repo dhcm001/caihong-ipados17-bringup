@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tomllib
+import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 problems = []
@@ -171,9 +172,10 @@ except SystemExit as exc:
 ok("trust cache conversion self-test passes")
 
 # --- userdata layout self-test ---------------------------------------------
-# The window offsets in the SHNGROOT header are absolute. An image whose header
-# points a megabyte past its data only fails on the tablet, as "Failed to mount
-# root device", so build a small one here and read the entries back.
+# The window offsets in the SHNGROOT header are measured from the manifest block,
+# because the driver adds root_offset to them. An image whose header points a
+# megabyte past its data only fails on the tablet, as "Failed to mount root
+# device", so build a small one here and read the entries back.
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
@@ -195,17 +197,45 @@ with tempfile.TemporaryDirectory() as tmpdir:
         fail(f"userdata layout: the builder failed: {built.stderr.strip().splitlines()[-1:]}")
     else:
         image = (tmp / "out.img").read_bytes()
-        header = image[1 << 20:(1 << 20) + 4096]
+        base = 1 << 20
+        header = image[base:base + 4096]
         if header[:8] != b"SHNGROOT":
             fail("userdata layout: no manifest at the header offset")
         else:
-            name, os_at, *_ = struct.unpack_from("<32sQQII32s40s", header, 24)
-            name, sysos_at, *_ = struct.unpack_from("<32sQQII32s40s", header, 152)
+            _, os_rel, os_size, *_ = struct.unpack_from("<32sQQII32s40s", header, 24)
+            _, sysos_rel, *_ = struct.unpack_from("<32sQQII32s40s", header, 152)
+            os_at, sysos_at = base + os_rel, base + sysos_rel
             if image[os_at + 512:os_at + 520] != b"EFI PART":
                 fail(f"userdata layout: OS window at {os_at} has no GPT header")
+
+            last_lba = os_size // 512 - 1
+            tables = []
+            for current, alternate, expected_entries in ((1, last_lba, 2), (last_lba, 1, last_lba - 32)):
+                at = os_at + current * 512
+                gpt = bytearray(image[at:at + 92])
+                if gpt[:8] != b"EFI PART":
+                    fail(f"userdata layout: missing GPT header at LBA {current}")
+                    continue
+                header_crc, = struct.unpack_from("<I", gpt, 16)
+                gpt[16:20] = bytes(4)
+                if zlib.crc32(gpt) != header_crc:
+                    fail(f"userdata layout: bad GPT header CRC at LBA {current}")
+                if struct.unpack_from("<QQ", gpt, 24) != (current, alternate):
+                    fail(f"userdata layout: incorrect GPT header positions at LBA {current}")
+                entries_lba, count, entry_size, entries_crc = struct.unpack_from("<QIII", gpt, 72)
+                if (entries_lba, count, entry_size) != (expected_entries, 128, 128):
+                    fail(f"userdata layout: incorrect GPT entry array location or geometry at LBA {current}")
+                    continue
+                start = os_at + entries_lba * 512
+                table = image[start:start + count * entry_size]
+                if zlib.crc32(table) != entries_crc:
+                    fail(f"userdata layout: bad GPT entry array CRC at LBA {current}")
+                tables.append(table)
+            if len(tables) == 2 and tables[0] != tables[1]:
+                fail("userdata layout: primary and backup GPT entry arrays differ")
             if image[sysos_at:sysos_at + 4] != b"\x1a\x3a\x25\x60":
                 fail(f"userdata layout: SystemOS window at {sysos_at} does not hold its data")
-            if not (os_at and sysos_at):
+            if not (os_rel and sysos_rel):
                 fail("userdata layout: a window offset is zero")
             ok("userdata layout self-test passes")
 
