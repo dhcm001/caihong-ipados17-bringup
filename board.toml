@@ -62,7 +62,7 @@ archives = [
   "build-arm-driver.py ArmCpu",
   "build-libpthread-kernel.py",
   "build-arm-driver.py CaihongPmgrNub",
-  "build-native-mobile-display.py",
+  "build-caihong-platform-power.py",
   "build-sheng-ufs.py",
 ]
 
