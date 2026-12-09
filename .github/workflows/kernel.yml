@@ -50,8 +50,18 @@ jobs:
           submodules: recursive
 
       - name: Install host tools
+        timeout-minutes: 25
+        env:
+          # Homebrew's implicit update and post-install cleanup are the two steps
+          # that hang on a cold Intel runner; the bottles themselves are fine.
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_ENV_HINTS: 1
         run: |
-          brew install cmake ninja unifdef dtc mtools llvm lld
+          brew_all() {
+            brew install cmake ninja unifdef dtc mtools llvm lld
+          }
+          brew_all || { echo "brew install failed; retrying once" >&2; brew_all; }
           echo "xcode: $(xcodebuild -version | head -1)"
           echo "clang: $(clang --version | head -1)"
 
