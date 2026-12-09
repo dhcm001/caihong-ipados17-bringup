@@ -12,6 +12,7 @@ sequence this script verifies). Run it before patch-xnu-entry-probe.py.
 Usage: patch-xnu-console.py <kernel.macho>
 """
 import importlib.util
+import os
 import pathlib
 import shutil
 import struct
@@ -66,12 +67,23 @@ def find_cave(data, near_va):
 
 
 def assemble(source, va, workdir, vinfo_va, machine_idle, page_total, page_free):
-    brew = "/opt/homebrew/opt/llvm/bin"
+    # llvm is keg-only, so it is not on PATH unless the caller adds it. Try the
+    # environment first, then PATH, then both Homebrew prefixes: /opt/homebrew on
+    # Apple silicon and /usr/local on Intel runners.
+    prefixes = [p for p in (os.environ.get("CAIHONG_LLVM_BIN"),) if p]
+    prefixes += ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"]
     tools = {}
     for name in ("clang", "ld.lld", "llvm-objcopy", "llvm-nm", "llvm-size", "llvm-objdump"):
-        tools[name] = shutil.which(name) or f"{brew}/{name}"
-        if not Path(tools[name]).exists():
-            raise SystemExit(f"{name} is required (looked in PATH and {brew})")
+        found = shutil.which(name)
+        if not found:
+            for prefix in prefixes:
+                candidate = Path(prefix) / name
+                if candidate.is_file():
+                    found = str(candidate)
+                    break
+        if not found:
+            raise SystemExit(f"{name} is required (looked in PATH and {', '.join(prefixes)})")
+        tools[name] = found
     clang, lld, objcopy, nm, size, objdump = (tools[n] for n in
         ("clang", "ld.lld", "llvm-objcopy", "llvm-nm", "llvm-size", "llvm-objdump"))
 

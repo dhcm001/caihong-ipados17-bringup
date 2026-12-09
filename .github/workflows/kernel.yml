@@ -55,6 +55,23 @@ jobs:
           echo "xcode: $(xcodebuild -version | head -1)"
           echo "clang: $(clang --version | head -1)"
 
+      - name: Put the keg-only LLVM tools on PATH
+        run: |
+          # brew installs llvm and lld keg-only: neither lands on PATH, and the
+          # patch scripts below call llvm-nm / llvm-objcopy directly. The prefix
+          # differs per host architecture, so ask brew instead of hardcoding it.
+          llvm="$(brew --prefix llvm)/bin"
+          lld="$(brew --prefix lld)/bin"
+          echo "$llvm" >> "$GITHUB_PATH"
+          echo "$lld" >> "$GITHUB_PATH"
+          for t in clang llvm-nm llvm-objcopy llvm-size llvm-objdump ld.lld; do
+            if [ -x "$llvm/$t" ]; then continue; fi
+            if [ -x "$lld/$t" ]; then continue; fi
+            echo "missing build tool: $t" >&2
+            exit 1
+          done
+          echo "llvm: $llvm"
+
       - name: Select the board configuration
         working-directory: unixnu
         run: ./unixnu defconfig caihong_defconfig -D ../device
