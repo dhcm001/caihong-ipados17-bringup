@@ -34,10 +34,21 @@ def main():
     # The class derives from IOBlockStorageDevice, whose symbols are stripped
     # from the prelinked kext. Bind them to the addresses the pinned original
     # candidate uses, then rebuild the archive with the bindings inside.
-    bindings = subprocess.run([sys.executable, str(ROOT / 'scripts/build-ufs-original-bindings.py'),
-                               '--component', 'NativeUfs',
-                               ],
-                              capture_output=True, text=True, timeout=1800)
+    #
+    # The binder defaults to build/native-prelink/<owner candidate>, which this
+    # repository's prelink step does not emit. It does emit the prelinked kernel
+    # itself, and that binary was produced by the same kernelcache and prelink
+    # plan, so it is the candidate.
+    candidate = ROOT / 'build' / 'native-prelink' / 'native-owner-mobile-graphics-candidate.macho'
+    args = [sys.executable, str(ROOT / 'scripts/build-ufs-original-bindings.py'),
+            '--component', 'NativeUfs']
+    if not candidate.is_file():
+        prelinked = ROOT.parent / 'kernel' / 'kernel.macho'
+        if not prelinked.is_file():
+            raise SystemExit(f'no prelinked candidate: {candidate} and {prelinked} are missing')
+        print(f'bindings candidate: {prelinked} ({prelinked.stat().st_size} bytes)')
+        args += ['--candidate', str(prelinked)]
+    bindings = subprocess.run(args, capture_output=True, text=True, timeout=1800)
     print((bindings.stdout or '').strip())
     if bindings.returncode:
         print((bindings.stdout or '')[-3000:])
