@@ -14,10 +14,14 @@ out = tree / "build" / "caihong-platform-power"
 out.mkdir(parents=True, exist_ok=True)
 
 src_candidates = [
+    # The device package/ is mapped to kits/<board.kit> inside the assembled tree.
+    tree / "kits" / "caihong" / "CaihongPlatformSleep.c",
     tree / "package" / "CaihongPlatformSleep.c",
     tree / "scripts" / "CaihongPlatformSleep.c",
 ]
 src = next((p for p in src_candidates if p.is_file()), None)
+if src is None:
+    src = next(iter(sorted(tree.glob("kits/*/CaihongPlatformSleep.c"))), None)
 if src is None:
     raise SystemExit("CaihongPlatformSleep.c not found under the tree")
 
@@ -26,10 +30,10 @@ lib = out / "libCaihongPlatformPower.a"
 arch = os.environ.get("UNIXNU_XNU_ARCH", "arm64")
 version = os.environ.get("UNIXNU_IOS_VERSION", "17.0")
 target = os.environ.get("UNIXNU_TARGET", f"{arch}-apple-ios{version}")
-clang = os.environ.get("XNU_CLANG", "clang++")
+clang = os.environ.get("UNIXNU_CC", "clang")
 
-subprocess.run([clang, "-target", target, "-c", "-O2", "-fno-exceptions",
-                "-nostdinc++", str(src), "-o", str(obj)], check=True)
+subprocess.run([clang, "-target", target, "-x", "c", "-c", "-O2",
+                str(src), "-o", str(obj)], check=True)
 if lib.exists():
     lib.unlink()
 subprocess.run(["ar", "rcs", str(lib), str(obj)], check=True)
