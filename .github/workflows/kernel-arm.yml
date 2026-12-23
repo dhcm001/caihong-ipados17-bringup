@@ -1,0 +1,332 @@
+name: kernel-arm
+
+# Temporary public mirror: same build as the private repository, run here only to
+# use public-repository runner minutes while the private quota is exhausted.
+#
+# Builds the XNU kernel for caihong on a macOS runner. This is the step that
+# needs Xcode, which is why it lives in Actions instead of on a Windows host.
+#
+# The prelink step additionally needs the target IPSW (about 7 GB). It runs only
+# when the workflow is started by hand with an ipsw input.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipsw:
+        description: 'IPSW URL or path to also prelink the kernel (optional)'
+        required: false
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'board.toml'
+      - 'configs/**'
+      - 'scripts/**'
+      - '.github/scripts/**'
+      - '.github/workflows/kernel.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    # Apple silicon macOS 26 (`macos-26` is the arm64 label; `macos-26-intel`
+    # is x64). Tried on a fresh branch after the Intel and macOS 15 queues timed
+    # out. The kernel target is ARM64 either way; the tool steps below branch on
+    # the host architecture and Apple silicon gets Homebrew bottles.
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          # drivers/ArmCpu and drivers/GopFramebuffer are pinned by this repository.
+          submodules: recursive
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 0ae5817064e64896e2bdb1b73ec5bbce6d7d68ff
+          path: unixnu
+          # drivers/ are submodules; without them the kernel links without the
+          # display probes and fails on undefined symbols.
+          submodules: recursive
+
+      - name: Install host tools
+        timeout-minutes: 25
+        env:
+          # Homebrew no longer publishes Intel macOS bottles: llvm, lld, cmake and
+          # ninja would be compiled from source (the cmake build alone exceeded
+          # this step's timeout). The image already provides cmake, ninja and
+          # LLVM 20; install only the small tools missing from it and never
+          # upgrade the preinstalled formulae.
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_ENV_HINTS: 1
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          if [ "$(uname -m)" = arm64 ]; then
+            # Apple silicon still gets Homebrew bottles: install the LLVM toolchain.
+            brew_all() {
+              brew install cmake ninja unifdef dtc mtools llvm lld
+            }
+          else
+            # Intel has no Homebrew bottles any more (llvm/lld/cmake would be built
+            # from source and blow the timeout): keep the image's cmake/ninja and
+            # install only the small tools; LLVM comes from the image below.
+            for t in cmake ninja clang xcodebuild; do
+              command -v "$t" >/dev/null || { echo "missing on the runner image: $t" >&2; exit 1; }
+            done
+            brew_all() {
+              brew install unifdef dtc mtools
+            }
+          fi
+          brew_all || { echo "brew install failed; retrying once" >&2; brew_all; }
+          for t in cmake ninja unifdef dtc mformat mcopy fdtget fdtput; do
+            command -v "$t" >/dev/null || { echo "missing host tool: $t" >&2; exit 1; }
+          done
+          echo "host: $(uname -m), xcode: $(xcodebuild -version | head -1)"
+          echo "clang: $(clang --version | head -1)"
+
+      - name: Put the LLVM tools on PATH
+        run: |
+          if [ "$(uname -m)" = arm64 ]; then
+            llvm="$(brew --prefix llvm)/bin"
+            lld="$(brew --prefix lld)/bin"
+          else
+            # The image ships clang and the Mach-O tools in the keg-only llvm@20
+            # formula; lld is not part of it and has no Intel bottle, so take the
+            # host (x86_64) ld.lld prebuilt from the Android NDK. LLD is
+            # multi-target and links the aarch64-none-elf console object anywhere.
+            llvm="$(brew --prefix llvm@20)/bin"
+            lld_src=""
+            for ndk in "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}" \
+                       "$HOME"/Library/Android/sdk/ndk/*; do
+              candidate="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/ld.lld"
+              if [ -n "$ndk" ] && [ -x "$candidate" ]; then
+                lld_src="$candidate"
+                break
+              fi
+            done
+            if [ -z "$lld_src" ]; then
+              echo "missing build tool: ld.lld (no Android NDK host x86_64 prebuilt found)" >&2
+              exit 1
+            fi
+            mkdir -p "$RUNNER_TEMP/lld-bin"
+            ln -sf "$lld_src" "$RUNNER_TEMP/lld-bin/ld.lld"
+            lld="$RUNNER_TEMP/lld-bin"
+          fi
+          echo "$llvm" >> "$GITHUB_PATH"
+          echo "$lld" >> "$GITHUB_PATH"
+          for t in clang llvm-nm llvm-objcopy llvm-size llvm-objdump ld.lld; do
+            if [ -x "$llvm/$t" ]; then continue; fi
+            if [ -x "$lld/$t" ]; then continue; fi
+            echo "missing build tool: $t" >&2
+            exit 1
+          done
+          echo "llvm: $llvm"
+          echo "lld: $lld"
+
+      - name: Select the board configuration
+        working-directory: unixnu
+        run: ./unixnu defconfig caihong_defconfig -D ../device
+
+      - name: Fetch the pinned sources
+        working-directory: unixnu
+        run: ./unixnu fetch -D ../device
+
+      - name: Authorize the Apple source lookups
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 device/.github/scripts/patch-xnu-source.py unixnu
+
+      - name: Assemble the build tree
+        working-directory: unixnu
+        run: ./unixnu tree -D ../device
+
+      - name: Check the tree carries the bring-up patch
+        working-directory: unixnu
+        run: |
+          for f in patches/xnu/offline-owner-root-binding-audit.patch \
+                   out/caihong/tree/patches/xnu/offline-owner-root-binding-audit.patch; do
+            if grep -q "rootauth: no sealed root" "$f" 2>/dev/null; then
+              echo "present: $f"
+            else
+              echo "MISSING: $f"
+            fi
+          done
+
+      - name: Bootstrap the kernel tree
+        working-directory: unixnu
+        env:
+          # prepare-xnu-source.py pulls Apple sources from the GitHub API, which
+          # rate limits unauthenticated requests from shared runner addresses.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Chicken and egg: build-sheng-ufs binds IOBlockStorageDevice to
+          # addresses read out of the prelinked original kext, so the prelink
+          # needs a kernel binary while the kernel link needs that archive.
+          # The first pass is expected to stop at the storage archive; only the
+          # kernel binary it leaves behind is consumed by the prelink.
+          kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          # Never let a stale kernel from an earlier run satisfy the check below.
+          rm -f "$kernel"
+          set +e
+          ./unixnu build kernel -D ../device -j "$(sysctl -n hw.ncpu)"
+          bootstrap_status=$?
+          set -e
+          echo "bootstrap kernel build exit status: $bootstrap_status (nonzero is expected when it stops at the storage archive)"
+          test -f "$kernel"
+          echo "bootstrap kernel: $(stat -f %z "$kernel") bytes"
+
+      - name: Prelink against the IPSW
+        if: ${{ inputs.ipsw != '' }}
+        working-directory: unixnu
+        run: ./unixnu build prelink -D ../device --ipsw "${{ inputs.ipsw }}"
+
+      - name: Build the kernel
+        working-directory: unixnu
+        env:
+          # prepare-xnu-source.py pulls Apple sources from the GitHub API, which
+          # rate limits unauthenticated requests from shared runner addresses.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./unixnu build kernel -D ../device -j "$(sysctl -n hw.ncpu)"
+
+      - name: Confirm the kernel carries the USB live-log driver
+        working-directory: unixnu
+        run: |
+          kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          test -f "$kernel"
+          nm_out=$(llvm-nm --defined-only "$kernel")
+          missing=0
+          for sym in _sweet_usb_probe _caihong_log_putc _sweet_log_copy _sweet_log_position; do
+            if printf '%s\n' "$nm_out" | awk -v s="$sym" '$NF == s { found = 1 } END { exit !found }'; then
+              echo "present: $sym"
+            else
+              echo "MISSING: $sym" >&2
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+
+      - name: Confirm the kernel carries the legacy display and backlight
+        working-directory: unixnu
+        run: |
+          kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          test -f "$kernel"
+          nm_out=$(llvm-nm --defined-only "$kernel")
+          missing=0
+          for sym in _native_legacy_display_probe _native_legacy_display_late_probe _native_legacy_display_allocate _caihong_backlight_probe _caihong_backlight_display; do
+            if printf '%s\n' "$nm_out" | awk -v s="$sym" '$NF == s { found = 1 } END { exit !found }'; then
+              echo "present: $sym"
+            else
+              echo "MISSING: $sym" >&2
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+          test -f out/caihong/tree/build/native-legacy-display/build-report.json
+          cat out/caihong/tree/build/native-legacy-display/build-report.json
+
+      - name: Confirm the bring-up root auth patch reached the kernel
+        working-directory: unixnu
+        run: |
+          # The bring-up image continues past an unsealed root. Fail loudly if the
+          # patch did not reach the kernel instead of shipping one that panics.
+          kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          test -f "$kernel"
+          src=out/caihong/tree/.cache/xnu-work/bsd/kern/bsd_init.c
+          echo "--- source around the root auth check ---"
+          grep -n "rootvp not authenticated" "$src" || echo "no upstream panic in source"
+          grep -n "rootauth: no sealed root" "$src" || echo "no bring-up line in source"
+          echo "--- kernel strings ---"
+          strings "$kernel" | grep -c "rootvp not authenticated" || true
+          strings "$kernel" | grep -q "rootauth: no sealed root" && echo "root auth bypass present"
+
+      - name: Point AMFI at the board PMGR stand-in
+        working-directory: unixnu
+        run: |
+          python3 ../device/scripts/patch-amfi-pmgr-name.py out/caihong/kernel/kernel.macho
+          # Must precede the entry probe: it verifies the untouched entry sequence.
+          python3 ../device/scripts/patch-xnu-console.py out/caihong/kernel/kernel.macho
+
+      - name: Record build provenance
+        run: |
+          kernel=unixnu/out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          patched=unixnu/out/caihong/kernel/kernel.macho
+          usb_patch=unixnu/out/caihong/tree/patches/xnu/zz-caihong-usb-log.patch
+          amp_patch=unixnu/out/caihong/tree/patches/xnu/zz-caihong-amp.patch
+          display_report=unixnu/out/caihong/tree/build/native-legacy-display/build-report.json
+          display_archive=unixnu/out/caihong/tree/build/native-legacy-display/libNativeLegacyDisplay.late.a
+          test -f "$kernel"
+          test -f "$patched"
+          test -f "$usb_patch"
+          test -f "$amp_patch"
+          test -f "$display_report"
+          test -f "$display_archive"
+          provenance=unixnu/out/caihong/kernel/build-provenance.txt
+          {
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
+            echo "workflow_sha=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF}"
+            echo "device_commit=$(git -C device rev-parse HEAD)"
+            echo "unixnu_commit=$(git -C unixnu rev-parse HEAD)"
+            echo "xnu_commit=$(git -C unixnu/refer/xnu rev-parse HEAD)"
+            echo "gop_framebuffer_commit=$(git -C unixnu/drivers/GopFramebuffer rev-parse HEAD)"
+            echo "armcpu_commit=$(git -C unixnu/drivers/ArmCpu rev-parse HEAD)"
+            echo "usb_patch_sha256=$(shasum -a 256 "$usb_patch" | awk '{print $1}')"
+            echo "amp_patch_sha256=$(shasum -a 256 "$amp_patch" | awk '{print $1}')"
+            echo "caihong_amp_sha256=$(shasum -a 256 device/patches/caihong-amp.patch | awk '{print $1}')"
+            echo "caihong_usb_sha256=$(shasum -a 256 device/scripts/caihong-usb.c | awk '{print $1}')"
+            echo "caihong_log_sha256=$(shasum -a 256 device/scripts/caihong-log.c | awk '{print $1}')"
+            echo "legacy_display_archive_sha256=$(shasum -a 256 "$display_archive" | awk '{print $1}')"
+            echo "legacy_display_report_sha256=$(shasum -a 256 "$display_report" | awk '{print $1}')"
+            echo "build_kernel_size=$(stat -f %z "$kernel")"
+            echo "build_kernel_sha256=$(shasum -a 256 "$kernel" | awk '{print $1}')"
+            echo "kernel_macho_size=$(stat -f %z "$patched")"
+            echo "kernel_macho_sha256=$(shasum -a 256 "$patched" | awk '{print $1}')"
+          } | tee "$provenance"
+
+      - name: Build the payload
+        working-directory: unixnu
+        env:
+          # Seeds XNU's IOPlatformUUID together with [payload.adt] chip_id.
+          UNIXNU_UNIQUE_CHIP_ID: "0xCA12000000000001"
+        run: |
+          # The restore ramdisk becomes the boot ramdisk, so the kernel has a
+          # minimal Apple userland (launchd) to mount as root.
+          # fetch prints the extracted path on its last line
+          ramdisk=$(./unixnu ipsw fetch RestoreRamDisk -D ../device | tail -1)
+          echo "restore ramdisk: $ramdisk"
+          test -f "$ramdisk"
+          # The member is IM4P-wrapped; the payload inside is a raw APFS image,
+          # which is exactly what the kernel mounts.
+          python3 ../device/scripts/unwrap-img4.py "$ramdisk" /tmp/root-ramdisk.img
+          ls -la /tmp/root-ramdisk.img
+          # AMFI only runs binaries that are in the trust cache; without it the
+          # kernel kills launchd with a codesigning SIGKILL right after exec.
+          trust=$(./unixnu ipsw fetch RestoreTrustCache -D ../device | tail -1)
+          echo "restore trust cache: $trust"
+          test -f "$trust"
+          ./unixnu build payload -D ../device --data-ramdisk /tmp/root-ramdisk.img --trust-cache "$trust"
+
+      - name: Report the root image size
+        working-directory: unixnu
+        run: ./unixnu build userdata -D ../device --dry-run
+
+      - name: Upload the kernel
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          if-no-files-found: warn
+          path: |
+            unixnu/out/caihong/kernel/**
+            unixnu/out/caihong/payload/**
+            unixnu/out/caihong/logs/**
+            unixnu/out/caihong/*.json
+          retention-days: 3
