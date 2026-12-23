@@ -30,11 +30,11 @@ permissions:
 
 jobs:
   kernel:
-    # Back to the label the earlier fast runs used (`macos-15`, which is the
-    # arm64 image; `macos-26-intel` and `macos-26` both sat queued today). The
-    # kernel target is ARM64 either way; the tool steps below branch on the host
-    # architecture and Apple silicon gets Homebrew bottles.
-    runs-on: macos-15
+    # Apple silicon macOS 26 (`macos-26` is the arm64 label; `macos-26-intel`
+    # is x64). Tried on a fresh branch after the Intel and macOS 15 queues timed
+    # out. The kernel target is ARM64 either way; the tool steps below branch on
+    # the host architecture and Apple silicon gets Homebrew bottles.
+    runs-on: macos-26
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
