@@ -81,10 +81,42 @@ jobs:
               command -v "$t" >/dev/null || { echo "missing on the runner image: $t" >&2; exit 1; }
             done
             brew_all() {
-              brew install unifdef dtc mtools
+              # mtools has no Intel bottle and its formula downloads the source
+              # from ftp.gnu.org, which times out on the hosted runners; it is
+              # built from a mirrored tarball below instead.
+              brew install unifdef dtc
             }
           fi
           brew_all || { echo "brew install failed; retrying once" >&2; brew_all; }
+          if [ "$(uname -m)" != arm64 ] && ! command -v mformat >/dev/null; then
+            src=mtools-4.0.50
+            sha256=7f078accae7551c6b3a316ccd8296357329f7bbbc09583dcd1a2bbaeb081a7a4
+            tarball="/tmp/$src.tar.gz"
+            fetched=""
+            for url in \
+              "https://mirrors.edge.kernel.org/gnu/mtools/$src.tar.gz" \
+              "https://mirrors.kernel.org/gnu/mtools/$src.tar.gz" \
+              "https://mirror.math.princeton.edu/pub/gnu/mtools/$src.tar.gz" \
+              "https://ftpmirror.gnu.org/mtools/$src.tar.gz" \
+              "https://ftp.gnu.org/gnu/mtools/$src.tar.gz"; do
+              echo "fetching $src from $url"
+              rm -f "$tarball"
+              if curl -fL --connect-timeout 20 --max-time 180 -o "$tarball" "$url" \
+                 && echo "$sha256  $tarball" | shasum -a 256 -c -; then
+                fetched=1
+                break
+              fi
+            done
+            if [ -z "$fetched" ]; then
+              echo "could not download $src from any mirror" >&2
+              exit 1
+            fi
+            tar -xzf "$tarball" -C /tmp
+            (cd "/tmp/$src" && ./configure --disable-floppyd --prefix="$HOME/.local" \
+              && make -j"$(sysctl -n hw.ncpu)" && make install)
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bin:$PATH"
+          fi
           for t in cmake ninja unifdef dtc mformat mcopy fdtget fdtput; do
             command -v "$t" >/dev/null || { echo "missing host tool: $t" >&2; exit 1; }
           done
