@@ -71,7 +71,8 @@ def assemble(source, va, workdir, vinfo_va, machine_idle, page_total, page_free,
     # environment first, then PATH, then both Homebrew prefixes: /opt/homebrew on
     # Apple silicon and /usr/local on Intel runners.
     prefixes = [p for p in (os.environ.get("CAIHONG_LLVM_BIN"),) if p]
-    prefixes += ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"]
+    prefixes += ["/opt/homebrew/opt/llvm@20/bin", "/usr/local/opt/llvm@20/bin",
+                 "/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"]
     tools = {}
     for name in ("clang", "ld.lld", "llvm-objcopy", "llvm-nm", "llvm-size", "llvm-objdump"):
         found = shutil.which(name)

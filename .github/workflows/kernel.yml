@@ -56,35 +56,60 @@ jobs:
       - name: Install host tools
         timeout-minutes: 25
         env:
-          # Homebrew's implicit update and post-install cleanup are the two steps
-          # that hang on a cold Intel runner; the bottles themselves are fine.
+          # Homebrew no longer publishes Intel macOS bottles: llvm, lld, cmake and
+          # ninja would be compiled from source (the cmake build alone exceeded
+          # this step's timeout). The image already provides cmake, ninja and
+          # LLVM 20; install only the small tools missing from it and never
+          # upgrade the preinstalled formulae.
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_ENV_HINTS: 1
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
         run: |
+          for t in cmake ninja clang xcodebuild; do
+            command -v "$t" >/dev/null || { echo "missing on the runner image: $t" >&2; exit 1; }
+          done
           brew_all() {
-            brew install cmake ninja unifdef dtc mtools llvm lld
+            brew install unifdef dtc mtools
           }
           brew_all || { echo "brew install failed; retrying once" >&2; brew_all; }
+          for t in unifdef dtc mformat mcopy fdtget fdtput; do
+            command -v "$t" >/dev/null || { echo "missing host tool: $t" >&2; exit 1; }
+          done
           echo "xcode: $(xcodebuild -version | head -1)"
           echo "clang: $(clang --version | head -1)"
 
-      - name: Put the keg-only LLVM tools on PATH
+      - name: Put the preinstalled LLVM tools on PATH
         run: |
-          # brew installs llvm and lld keg-only: neither lands on PATH, and the
-          # patch scripts below call llvm-nm / llvm-objcopy directly. The prefix
-          # differs per host architecture, so ask brew instead of hardcoding it.
-          llvm="$(brew --prefix llvm)/bin"
-          lld="$(brew --prefix lld)/bin"
-          echo "$llvm" >> "$GITHUB_PATH"
-          echo "$lld" >> "$GITHUB_PATH"
-          for t in clang llvm-nm llvm-objcopy llvm-size llvm-objdump ld.lld; do
-            if [ -x "$llvm/$t" ]; then continue; fi
-            if [ -x "$lld/$t" ]; then continue; fi
-            echo "missing build tool: $t" >&2
-            exit 1
+          # The image ships clang and the Mach-O tools in the keg-only llvm@20
+          # formula; lld is not part of it and has no Intel bottle, so take the
+          # host (x86_64) ld.lld prebuilt from the Android NDK. LLD is multi-target
+          # and links the aarch64-none-elf console object on either host.
+          llvm="$(brew --prefix llvm@20)/bin"
+          lld=""
+          for ndk in "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}" \
+                     "$HOME"/Library/Android/sdk/ndk/*; do
+            candidate="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/ld.lld"
+            if [ -n "$ndk" ] && [ -x "$candidate" ]; then
+              lld="$candidate"
+              break
+            fi
           done
+          if [ -z "$lld" ]; then
+            echo "missing build tool: ld.lld (no Android NDK host x86_64 prebuilt found)" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/lld-bin"
+          ln -sf "$lld" "$RUNNER_TEMP/lld-bin/ld.lld"
+          echo "$llvm" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/lld-bin" >> "$GITHUB_PATH"
+          for t in clang llvm-nm llvm-objcopy llvm-size llvm-objdump; do
+            test -x "$llvm/$t" || { echo "missing build tool: $llvm/$t" >&2; exit 1; }
+          done
+          test -x "$RUNNER_TEMP/lld-bin/ld.lld" || { echo "missing build tool: ld.lld" >&2; exit 1; }
           echo "llvm: $llvm"
+          echo "ld.lld: $lld"
 
       - name: Select the board configuration
         working-directory: unixnu

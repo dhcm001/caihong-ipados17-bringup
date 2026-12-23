@@ -349,9 +349,23 @@ asm = OUT / 'original-bindings.S'
 asm.write_text(''.join(f'.globl {name}\n.set {name}, {va:#x}\n' for name, va in sorted(bindings.items())))
 sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', asm, '-o', OUT / 'original-bindings.o'])
-llvm = Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin'
+def llvm_tool(name):
+    # The CI image ships LLVM in the keg-only llvm@20 formula (plain `llvm` has no
+    # Intel bottle any more, so it is not installed); its bin directory is on PATH.
+    found = shutil.which(name)
+    if found:
+        return found
+    for formula in ('llvm@20', 'llvm'):
+        prefix = run(['brew', '--prefix', formula], text=True).strip()
+        candidate = Path(prefix) / 'bin' / name
+        if candidate.is_file():
+            return str(candidate)
+    raise SystemExit(f'{name} is required on PATH or in a Homebrew LLVM prefix')
+
+
+objcopy = llvm_tool('llvm-objcopy')
 late = OUT / 'NativeLegacyDisplay.late.o'
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+run([objcopy, '--remove-section=__DATA,__mod_init_func',
      '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
 
 
@@ -397,7 +411,7 @@ run(variant(ROOT / 'kits/caihong/BacklightProbe.cpp', OUT / 'BacklightProbe.o'),
 backlight_obj = OUT / 'AppleARMBacklight.o'
 run(variant(ROOT / 'kits/caihong/AppleARMBacklight.cpp', backlight_obj), cwd=r['directory'])
 backlight_late = OUT / 'AppleARMBacklight.late.o'
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+run([objcopy, '--remove-section=__DATA,__mod_init_func',
      '--globalize-symbol=__GLOBAL__sub_I_AppleARMBacklight.cpp', backlight_obj, backlight_late])
 require(code(backlight_obj.read_bytes(), macho(backlight_obj.read_bytes())) ==
         code(backlight_late.read_bytes(), macho(backlight_late.read_bytes())),
@@ -430,7 +444,7 @@ run(process_cmd, cwd=pr['directory'])
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeGOPPresenter'], text=True), end='')
 gop = ROOT / 'build/native-gop-presenter'
 gop_late = gop / 'NativeGOPPresenter.late.o'
-run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+run([objcopy, '--remove-section=__DATA,__mod_init_func',
      '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
      gop / 'NativeGOPPresenter.o', gop_late])
 require(code((gop / 'NativeGOPPresenter.o').read_bytes(), macho((gop / 'NativeGOPPresenter.o').read_bytes())) ==
