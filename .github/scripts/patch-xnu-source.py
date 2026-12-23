@@ -16,6 +16,49 @@ Usage: python3 patch-xnu-source.py <path-to-unixnu-checkout>
 import pathlib
 import re
 import sys
+import difflib
+import subprocess
+
+
+XNU_COMMIT = "d8b80295118ef25ac3a784134bcf95cd8e88109f"
+
+
+def patch_usb(root):
+    """Generate a board-only XNU patch, present in bootstrap and final builds."""
+    xnu = root / "refer" / "xnu"
+    revision = subprocess.check_output(
+        ["git", "-C", str(xnu), "rev-parse", "HEAD"], text=True).strip()
+    if revision != XNU_COMMIT:
+        raise SystemExit(f"USB integration expects XNU {XNU_COMMIT}, got {revision}")
+    device_scripts = pathlib.Path(__file__).resolve().parents[2] / "scripts"
+    chunks = []
+
+    def add_diff(name, before, after):
+        chunks.extend(difflib.unified_diff(
+            before.splitlines(keepends=True), after.splitlines(keepends=True),
+            fromfile="a/" + name if before else "/dev/null", tofile="b/" + name))
+
+    for source in ("caihong-usb.c", "caihong-log.c"):
+        add_diff("bsd/dev/" + source, "", (device_scripts / source).read_text())
+    for name, marker, replacement in (
+        ("bsd/conf/files.arm64", "bsd/dev/arm64/conf.c\t\tstandard\n",
+         "bsd/dev/arm64/conf.c\t\tstandard\n"
+         "bsd/dev/caihong-usb.c\t\tstandard\n"
+         "bsd/dev/caihong-log.c\t\tstandard\n"),
+        ("bsd/kern/bsd_init.c", "\tnet_init_run();\n",
+         "\tnet_init_run();\n"
+         "\t/* caihong USB logging: networking is ready, root mount is next. */\n"
+         "\textern void sweet_usb_probe(void);\n"
+         "\tsweet_usb_probe();\n"),
+    ):
+        before = subprocess.check_output(
+            ["git", "-C", str(xnu), "show", f"{XNU_COMMIT}:{name}"], text=True)
+        if before.count(marker) != 1:
+            raise SystemExit(f"USB integration anchor changed: {name}")
+        add_diff(name, before, before.replace(marker, replacement, 1))
+    target = root / "patches" / "xnu" / "zz-caihong-usb-log.patch"
+    target.write_text("".join(chunks), newline="\n")
+    print(f"generated {target}")
 
 TOKEN_PATCH = '''import urllib.request
 
@@ -38,6 +81,27 @@ UNGUARDED = "+\t\tnative_legacy_display_probe();\n"
 REPLACED = "+\t\t/* native_legacy_display_probe() disabled for this port */\n"
 
 
+def legacy_display_enabled():
+    """Whether this board's defconfig builds the GopFramebuffer legacy backend."""
+    defconfig = pathlib.Path(__file__).resolve().parents[2] / "configs" / "caihong_defconfig"
+    if not defconfig.is_file():
+        return False
+    for line in defconfig.read_text().splitlines():
+        if line.strip() == "CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y":
+            return True
+    return False
+
+
+def patch_amp(root):
+    """Install the board's E/P scheduler patch (MAX_CPU_CLUSTERS=2, __ARM_AMP__)."""
+    source = pathlib.Path(__file__).resolve().parents[2] / "patches" / "caihong-amp.patch"
+    if not source.is_file():
+        raise SystemExit(f"{source} not found")
+    target = root / "patches" / "xnu" / "zz-caihong-amp.patch"
+    target.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
+    print(f"generated {target}")
+
+
 def patch_source(root):
     target = root / "scripts" / "prepare-xnu-source.py"
     if not target.is_file():
@@ -58,10 +122,17 @@ def patch_probe(root):
     if not target.is_file():
         raise SystemExit(f"{target} not found")
     source = target.read_text()
+    if legacy_display_enabled():
+        if REPLACED not in source:
+            print(f"{target}: legacy display probe already enabled")
+            return
+        target.write_text(source.replace(REPLACED, UNGUARDED, 1), newline="\n")
+        print(f"patched {target}: enabled native_legacy_display_probe()")
+        return
     if UNGUARDED not in source:
         print(f"{target} already patched or changed upstream")
         return
-    target.write_text(source.replace(UNGUARDED, REPLACED, 1))
+    target.write_text(source.replace(UNGUARDED, REPLACED, 1), newline="\n")
     print(f"patched {target}")
 
 
@@ -110,7 +181,7 @@ def patch_personality(root):
     fixed = "@@ -%s,%s +%s,%d @@" % (
         last.group(1), last.group(2), last.group(3), int(last.group(4)) + len(lines))
     source = source[:last.start()] + fixed + source[last.end():]
-    target.write_text(source)
+    target.write_text(source, newline="\n")
     print(f"patched {target} (+{len(lines)} lines)")
 
 
@@ -170,6 +241,8 @@ def main():
     patch_personality(root)
     patch_personality_cflags(root)
     patch_rootauth_message(root)
+    patch_usb(root)
+    patch_amp(root)
 
 
 if __name__ == "__main__":

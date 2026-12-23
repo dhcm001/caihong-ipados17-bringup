@@ -66,7 +66,7 @@ def find_cave(data, near_va):
     raise SystemExit(f"no {CAVE_MIN:#x} byte zero run in an executable segment")
 
 
-def assemble(source, va, workdir, vinfo_va, machine_idle, page_total, page_free):
+def assemble(source, va, workdir, vinfo_va, machine_idle, page_total, page_free, log_putc):
     # llvm is keg-only, so it is not on PATH unless the caller adds it. Try the
     # environment first, then PATH, then both Homebrew prefixes: /opt/homebrew on
     # Apple silicon and /usr/local on Intel runners.
@@ -92,7 +92,8 @@ def assemble(source, va, workdir, vinfo_va, machine_idle, page_total, page_free)
     subprocess.run([clang, "--target=aarch64-none-elf", "-ffreestanding", "-fno-builtin",
                     "-fno-stack-protector", "-mgeneral-regs-only", "-fno-pic", "-mcmodel=tiny",
                     "-Oz", f"-DVINFO={vinfo_va:#x}UL", f"-DMACHINE_IDLE={machine_idle:#x}UL",
-                    f"-DPAGE_TOTAL={page_total:#x}UL", f"-DPAGE_FREE={page_free:#x}UL", f"-I{font_dir}", "-c", source,
+                    f"-DPAGE_TOTAL={page_total:#x}UL", f"-DPAGE_FREE={page_free:#x}UL",
+                    f"-DLOG_PUTC={log_putc:#x}UL", f"-I{font_dir}", "-c", source,
                     "-o", obj], check=True)
     sizes = subprocess.run([size, "--format=berkeley", obj], capture_output=True, text=True,
                            check=True).stdout.splitlines()[-1].split()
@@ -147,7 +148,8 @@ def main():
 
     table = probe.kernel_symbols(kernel)          # address -> name, for find_call
     symbols = {name: va for va, name in table.items()}
-    for need in ("_machine_idle", "_processor_idle", "_max_mem", "_vm_page_pages", "_vm_page_free_count"):
+    for need in ("_machine_idle", "_processor_idle", "_max_mem", "_vm_page_pages",
+                 "_vm_page_free_count", "_caihong_log_putc"):
         if need not in symbols:
             raise SystemExit(f"no {need} in the kernel")
     call_va, callee = probe.find_call(data, table, "_processor_idle", "_machine_idle", 1)
@@ -155,7 +157,8 @@ def main():
     cave = find_cave(data, printf_va)
     with tempfile.TemporaryDirectory() as tmp:
         code, load, entry, beat = assemble(ROOT / "scripts" / "xnu-console.c", cave, Path(tmp), vinfo_va,
-                                           callee, symbols["_vm_page_pages"], symbols["_vm_page_free_count"])
+                                           callee, symbols["_vm_page_pages"], symbols["_vm_page_free_count"],
+                                           symbols["_caihong_log_putc"])
     if load + len(code) > cave + CAVE_MIN:
         raise SystemExit(f"console code is {len(code):#x} bytes, the cave holds {CAVE_MIN:#x}")
     if any(data[probe.file_offset(load):probe.file_offset(load) + len(code)]):

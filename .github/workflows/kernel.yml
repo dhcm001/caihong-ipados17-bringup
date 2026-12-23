@@ -22,6 +22,7 @@ on:
       - 'board.toml'
       - 'configs/**'
       - 'scripts/**'
+      - '.github/scripts/**'
       - '.github/workflows/kernel.yml'
 
 permissions:
@@ -39,11 +40,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: device
+          # drivers/ArmCpu and drivers/GopFramebuffer are pinned by this repository.
+          submodules: recursive
 
       - name: Check out UniXNU
         uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU
+          ref: 0ae5817064e64896e2bdb1b73ec5bbce6d7d68ff
           path: unixnu
           # drivers/ are submodules; without them the kernel links without the
           # display probes and fails on undefined symbols.
@@ -124,7 +128,13 @@ jobs:
           # The first pass is expected to stop at the storage archive; only the
           # kernel binary it leaves behind is consumed by the prelink.
           kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
-          ./unixnu build kernel -D ../device -j "$(sysctl -n hw.ncpu)" || true
+          # Never let a stale kernel from an earlier run satisfy the check below.
+          rm -f "$kernel"
+          set +e
+          ./unixnu build kernel -D ../device -j "$(sysctl -n hw.ncpu)"
+          bootstrap_status=$?
+          set -e
+          echo "bootstrap kernel build exit status: $bootstrap_status (nonzero is expected when it stops at the storage archive)"
           test -f "$kernel"
           echo "bootstrap kernel: $(stat -f %z "$kernel") bytes"
 
@@ -140,6 +150,42 @@ jobs:
           # rate limits unauthenticated requests from shared runner addresses.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./unixnu build kernel -D ../device -j "$(sysctl -n hw.ncpu)"
+
+      - name: Confirm the kernel carries the USB live-log driver
+        working-directory: unixnu
+        run: |
+          kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          test -f "$kernel"
+          nm_out=$(llvm-nm --defined-only "$kernel")
+          missing=0
+          for sym in _sweet_usb_probe _caihong_log_putc _sweet_log_copy _sweet_log_position; do
+            if printf '%s\n' "$nm_out" | awk -v s="$sym" '$NF == s { found = 1 } END { exit !found }'; then
+              echo "present: $sym"
+            else
+              echo "MISSING: $sym" >&2
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+
+      - name: Confirm the kernel carries the legacy display and backlight
+        working-directory: unixnu
+        run: |
+          kernel=out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          test -f "$kernel"
+          nm_out=$(llvm-nm --defined-only "$kernel")
+          missing=0
+          for sym in _native_legacy_display_probe _native_legacy_display_late_probe _native_legacy_display_allocate _caihong_backlight_probe _caihong_backlight_display; do
+            if printf '%s\n' "$nm_out" | awk -v s="$sym" '$NF == s { found = 1 } END { exit !found }'; then
+              echo "present: $sym"
+            else
+              echo "MISSING: $sym" >&2
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+          test -f out/caihong/tree/build/native-legacy-display/build-report.json
+          cat out/caihong/tree/build/native-legacy-display/build-report.json
 
       - name: Confirm the bring-up root auth patch reached the kernel
         working-directory: unixnu
@@ -162,6 +208,44 @@ jobs:
           python3 ../device/scripts/patch-amfi-pmgr-name.py out/caihong/kernel/kernel.macho
           # Must precede the entry probe: it verifies the untouched entry sequence.
           python3 ../device/scripts/patch-xnu-console.py out/caihong/kernel/kernel.macho
+
+      - name: Record build provenance
+        run: |
+          kernel=unixnu/out/caihong/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf
+          patched=unixnu/out/caihong/kernel/kernel.macho
+          usb_patch=unixnu/out/caihong/tree/patches/xnu/zz-caihong-usb-log.patch
+          amp_patch=unixnu/out/caihong/tree/patches/xnu/zz-caihong-amp.patch
+          display_report=unixnu/out/caihong/tree/build/native-legacy-display/build-report.json
+          display_archive=unixnu/out/caihong/tree/build/native-legacy-display/libNativeLegacyDisplay.late.a
+          test -f "$kernel"
+          test -f "$patched"
+          test -f "$usb_patch"
+          test -f "$amp_patch"
+          test -f "$display_report"
+          test -f "$display_archive"
+          provenance=unixnu/out/caihong/kernel/build-provenance.txt
+          {
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
+            echo "workflow_sha=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF}"
+            echo "device_commit=$(git -C device rev-parse HEAD)"
+            echo "unixnu_commit=$(git -C unixnu rev-parse HEAD)"
+            echo "xnu_commit=$(git -C unixnu/refer/xnu rev-parse HEAD)"
+            echo "gop_framebuffer_commit=$(git -C unixnu/drivers/GopFramebuffer rev-parse HEAD)"
+            echo "armcpu_commit=$(git -C unixnu/drivers/ArmCpu rev-parse HEAD)"
+            echo "usb_patch_sha256=$(shasum -a 256 "$usb_patch" | awk '{print $1}')"
+            echo "amp_patch_sha256=$(shasum -a 256 "$amp_patch" | awk '{print $1}')"
+            echo "caihong_amp_sha256=$(shasum -a 256 device/patches/caihong-amp.patch | awk '{print $1}')"
+            echo "caihong_usb_sha256=$(shasum -a 256 device/scripts/caihong-usb.c | awk '{print $1}')"
+            echo "caihong_log_sha256=$(shasum -a 256 device/scripts/caihong-log.c | awk '{print $1}')"
+            echo "legacy_display_archive_sha256=$(shasum -a 256 "$display_archive" | awk '{print $1}')"
+            echo "legacy_display_report_sha256=$(shasum -a 256 "$display_report" | awk '{print $1}')"
+            echo "build_kernel_size=$(stat -f %z "$kernel")"
+            echo "build_kernel_sha256=$(shasum -a 256 "$kernel" | awk '{print $1}')"
+            echo "kernel_macho_size=$(stat -f %z "$patched")"
+            echo "kernel_macho_sha256=$(shasum -a 256 "$patched" | awk '{print $1}')"
+          } | tee "$provenance"
 
       - name: Build the payload
         working-directory: unixnu

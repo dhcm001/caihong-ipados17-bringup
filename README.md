@@ -164,7 +164,7 @@ shared_region: [1:launchd] check_rp(...) vm_shared_region_start_address() failed
 | dyld 共享缓存 | ❌ `vm_shared_region_start_address() failed` |
 | HFS+ 根镜像（OS + SystemOS 合并） | ⏳ 镜像已就绪、结构已校验，待上机 |
 | 内核日志上屏 + 心跳 | ✅ |
-| 显示驱动（IOFramebuffer） | ❌ 未做，UI 需要它 |
+| 显示驱动（IOFramebuffer） | 🟡 GopFramebuffer legacy + KTZ8866 背光代码已接入，待 CI 编译与上机验证 |
 | 输入驱动（USB / PMIC 按键） | ❌ 未做，交互需要它 |
 
 ## 根卷与认证

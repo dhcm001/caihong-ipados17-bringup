@@ -53,6 +53,21 @@ for key in ("volume", "size_mib", "loader", "title", "dram_size", "kernel_args")
 if payload.get("volume") and len(str(payload["volume"])) > 11:
     fail(f"board.toml: volume label {payload['volume']!r} is longer than the FAT limit of 11")
 
+# Signed-text fixups travel in /chosen/text-fixups; trust caches are pinned by digest; the command line has a 1000-byte bound.
+fixup_re = re.compile(r"[A-Za-z0-9_.\-]{1,63},[0-9a-fA-F]{1,16},(?:[0-9a-fA-F]{2}){1,16},(?:[0-9a-fA-F]{2}){1,16}")
+for fixup in payload.get("text_fixups", []):
+    if not isinstance(fixup, str) or not fixup_re.fullmatch(fixup) or len(fixup) >= 160:
+        fail(f"board.toml: malformed [payload] text_fixups entry {fixup!r}")
+for digest in payload.get("trust_cache_sha256", []):
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        fail(f"board.toml: malformed [payload] trust_cache_sha256 entry {digest!r}")
+line = " ".join(str(item) for item in payload.get("kernel_args", []))
+if len(line) > 1000:
+    fail(f"board.toml: kernel_args is {len(line)} bytes, over the 1000-byte command line")
+else:
+    ok(f"board.toml: {len(payload.get('text_fixups', []))} text fixups, "
+       f"{len(payload.get('trust_cache_sha256', []))} trust hashes, kernel_args {len(line)} bytes")
+
 adt = payload.get("adt", {})
 tool = adt.get("tool")
 if tool and not (ROOT / tool).is_file():

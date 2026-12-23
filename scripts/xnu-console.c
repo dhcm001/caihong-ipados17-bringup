@@ -50,6 +50,11 @@ static void put (struct ctx *g, u8 c)
   const u32 cell = 6 * SCALE, line = 14 * SCALE;
   u32 row, col, dy, dx;
 
+  void (*capture)(unsigned int) = (void (*)(unsigned int))LOG_PUTC;
+  capture(c);
+  if (g->base == 0) {
+    return;
+  }
   if (c == '\n') {
     g->x = 0;
     g->y += line;
@@ -209,13 +214,16 @@ static u32 format (struct ctx *g, const char *fmt, const u64 *args)
 __attribute__((used, section(".text.b_main"))) u64 console_printf_main (const char *fmt, const u64 *args)
 {
   volatile struct vc_info *v = (volatile struct vc_info *)VINFO;
-  struct ctx g;
+  struct ctx g = {0};
   volatile u32 *cursor;
   u32 saved;
 
-  if (fmt == 0 || v->v_baseaddr == 0 || v->v_depth != 32 || v->v_rowbytes == 0 ||
-      v->v_width == 0 || v->v_height < 32) {
+  if (fmt == 0) {
     return 0;
+  }
+  if (v->v_baseaddr == 0 || v->v_depth != 32 || v->v_width < 8 ||
+      v->v_rowbytes / 4 < v->v_width || v->v_height < 32) {
+    return format (&g, fmt, args);
   }
   g.base = (u8 *)v->v_baseaddr;
   g.rb   = v->v_rowbytes;
@@ -290,7 +298,8 @@ __attribute__((used, section(".text.c_beat"))) void heartbeat_wrapper (void)
 
   idle ();
 
-  if (v->v_baseaddr == 0 || v->v_depth != 32 || v->v_rowbytes == 0 || v->v_width < 8) {
+  if (v->v_baseaddr == 0 || v->v_depth != 32 || v->v_width < 8 ||
+      v->v_rowbytes / 4 < v->v_width || v->v_height < 32) {
     return;
   }
   now = (u32)(counter () / TIMEBASE);
