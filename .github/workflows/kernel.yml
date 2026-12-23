@@ -30,10 +30,11 @@ permissions:
 
 jobs:
   kernel:
-    # Pin the Intel image (`macos-26-intel`; `macos-26` is arm64): the arm64 queue
-    # did not pick this repository's jobs up either. The kernel target is ARM64
-    # either way; the tool steps below branch on the host architecture.
-    runs-on: macos-26-intel
+    # Back to the label the earlier fast runs used (`macos-15`, which is the
+    # arm64 image; `macos-26-intel` and `macos-26` both sat queued today). The
+    # kernel target is ARM64 either way; the tool steps below branch on the host
+    # architecture and Apple silicon gets Homebrew bottles.
+    runs-on: macos-15
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
