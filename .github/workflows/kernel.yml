@@ -30,10 +30,9 @@ permissions:
 
 jobs:
   kernel:
-    # macOS arm64 hosted runners repeatedly failed to pick jobs up for this
-    # repository, so pin the Intel image; the kernel target is still ARM64 and
-    # every toolchain check below is about versions, not the host architecture.
-    runs-on: macos-26-intel
+    # macOS 26 arm64 (`macos-26`; Intel is `macos-26-intel`). The kernel target is
+    # ARM64 either way; the tool steps below branch on the host architecture.
+    runs-on: macos-26
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
@@ -67,49 +66,67 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: 1
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
         run: |
-          for t in cmake ninja clang xcodebuild; do
-            command -v "$t" >/dev/null || { echo "missing on the runner image: $t" >&2; exit 1; }
-          done
-          brew_all() {
-            brew install unifdef dtc mtools
-          }
+          if [ "$(uname -m)" = arm64 ]; then
+            # Apple silicon still gets Homebrew bottles: install the LLVM toolchain.
+            brew_all() {
+              brew install cmake ninja unifdef dtc mtools llvm lld
+            }
+          else
+            # Intel has no Homebrew bottles any more (llvm/lld/cmake would be built
+            # from source and blow the timeout): keep the image's cmake/ninja and
+            # install only the small tools; LLVM comes from the image below.
+            for t in cmake ninja clang xcodebuild; do
+              command -v "$t" >/dev/null || { echo "missing on the runner image: $t" >&2; exit 1; }
+            done
+            brew_all() {
+              brew install unifdef dtc mtools
+            }
+          fi
           brew_all || { echo "brew install failed; retrying once" >&2; brew_all; }
-          for t in unifdef dtc mformat mcopy fdtget fdtput; do
+          for t in cmake ninja unifdef dtc mformat mcopy fdtget fdtput; do
             command -v "$t" >/dev/null || { echo "missing host tool: $t" >&2; exit 1; }
           done
-          echo "xcode: $(xcodebuild -version | head -1)"
+          echo "host: $(uname -m), xcode: $(xcodebuild -version | head -1)"
           echo "clang: $(clang --version | head -1)"
 
-      - name: Put the preinstalled LLVM tools on PATH
+      - name: Put the LLVM tools on PATH
         run: |
-          # The image ships clang and the Mach-O tools in the keg-only llvm@20
-          # formula; lld is not part of it and has no Intel bottle, so take the
-          # host (x86_64) ld.lld prebuilt from the Android NDK. LLD is multi-target
-          # and links the aarch64-none-elf console object on either host.
-          llvm="$(brew --prefix llvm@20)/bin"
-          lld=""
-          for ndk in "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}" \
-                     "$HOME"/Library/Android/sdk/ndk/*; do
-            candidate="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/ld.lld"
-            if [ -n "$ndk" ] && [ -x "$candidate" ]; then
-              lld="$candidate"
-              break
+          if [ "$(uname -m)" = arm64 ]; then
+            llvm="$(brew --prefix llvm)/bin"
+            lld="$(brew --prefix lld)/bin"
+          else
+            # The image ships clang and the Mach-O tools in the keg-only llvm@20
+            # formula; lld is not part of it and has no Intel bottle, so take the
+            # host (x86_64) ld.lld prebuilt from the Android NDK. LLD is
+            # multi-target and links the aarch64-none-elf console object anywhere.
+            llvm="$(brew --prefix llvm@20)/bin"
+            lld_src=""
+            for ndk in "${ANDROID_NDK_LATEST_HOME:-}" "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}" \
+                       "$HOME"/Library/Android/sdk/ndk/*; do
+              candidate="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/ld.lld"
+              if [ -n "$ndk" ] && [ -x "$candidate" ]; then
+                lld_src="$candidate"
+                break
+              fi
+            done
+            if [ -z "$lld_src" ]; then
+              echo "missing build tool: ld.lld (no Android NDK host x86_64 prebuilt found)" >&2
+              exit 1
             fi
-          done
-          if [ -z "$lld" ]; then
-            echo "missing build tool: ld.lld (no Android NDK host x86_64 prebuilt found)" >&2
-            exit 1
+            mkdir -p "$RUNNER_TEMP/lld-bin"
+            ln -sf "$lld_src" "$RUNNER_TEMP/lld-bin/ld.lld"
+            lld="$RUNNER_TEMP/lld-bin"
           fi
-          mkdir -p "$RUNNER_TEMP/lld-bin"
-          ln -sf "$lld" "$RUNNER_TEMP/lld-bin/ld.lld"
           echo "$llvm" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/lld-bin" >> "$GITHUB_PATH"
-          for t in clang llvm-nm llvm-objcopy llvm-size llvm-objdump; do
-            test -x "$llvm/$t" || { echo "missing build tool: $llvm/$t" >&2; exit 1; }
+          echo "$lld" >> "$GITHUB_PATH"
+          for t in clang llvm-nm llvm-objcopy llvm-size llvm-objdump ld.lld; do
+            if [ -x "$llvm/$t" ]; then continue; fi
+            if [ -x "$lld/$t" ]; then continue; fi
+            echo "missing build tool: $t" >&2
+            exit 1
           done
-          test -x "$RUNNER_TEMP/lld-bin/ld.lld" || { echo "missing build tool: ld.lld" >&2; exit 1; }
           echo "llvm: $llvm"
-          echo "ld.lld: $lld"
+          echo "lld: $lld"
 
       - name: Select the board configuration
         working-directory: unixnu
