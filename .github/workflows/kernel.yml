@@ -30,11 +30,11 @@ permissions:
 
 jobs:
   kernel:
-    # Back to the label the earlier fast runs used (`macos-15`, which is the
-    # arm64 image; `macos-26-intel` and `macos-26` both sat queued today). The
-    # kernel target is ARM64 either way; the tool steps below branch on the host
-    # architecture and Apple silicon gets Homebrew bottles.
-    runs-on: macos-15
+    # Standard Intel (x86_64) macOS 26 runner: `macos-26-intel`. The kernel target
+    # is ARM64 either way; the tool steps below branch on the host architecture
+    # (x86_64 keeps the image's llvm@20 and the NDK ld.lld; the paid larger x64
+    # runners are blocked by the account billing limit and are not used).
+    runs-on: macos-26-intel
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
