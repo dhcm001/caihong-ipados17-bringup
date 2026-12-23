@@ -30,9 +30,10 @@ permissions:
 
 jobs:
   kernel:
-    # macOS 26 arm64 (`macos-26`; Intel is `macos-26-intel`). The kernel target is
-    # ARM64 either way; the tool steps below branch on the host architecture.
-    runs-on: macos-26
+    # Pin the Intel image (`macos-26-intel`; `macos-26` is arm64): the arm64 queue
+    # did not pick this repository's jobs up either. The kernel target is ARM64
+    # either way; the tool steps below branch on the host architecture.
+    runs-on: macos-26-intel
     timeout-minutes: 240
     steps:
       - name: Check out the device repository
