@@ -253,6 +253,39 @@ def patch_rootauth_message(root):
     target.write_text(source, newline=chr(10))
     print(f"patched {target}")
 
+def patch_bootstrap_legacy(root):
+    """Compile the bootstrap pass without the legacy display probes.
+
+    Their archive is built from the prelinked kernel, so it only exists after
+    this pass; the bootstrap link, which has to leave the kernel binary for
+    prelink, would otherwise fail on the unresolved probe symbols.
+    """
+    target = root / "scripts" / "build-xnu-4k-baseline.sh"
+    if not target.is_file():
+        raise SystemExit(f"{target} not found")
+    source = target.read_text()
+    if "caihong bootstrap legacy display" in source:
+        print(f"{target} already patched")
+        return
+    marker = (
+        "BOOTSTRAP=${XNU_BOOTSTRAP:-0}\n"
+        'if [ "$BOOTSTRAP" != 0 ] && [ "$BOOTSTRAP" != 1 ]; then\n'
+        "  echo 'XNU_BOOTSTRAP must be 0 or 1' >&2\n"
+        "  exit 1\n"
+        "fi\n"
+    )
+    if source.count(marker) != 1:
+        raise SystemExit(f"{target}: bootstrap guard block not found")
+    block = marker + (
+        "# caihong bootstrap legacy display: the probe archive is linked only after this pass.\n"
+        'if [ "$BOOTSTRAP" = 1 ]; then\n'
+        "  XNU_NATIVE_LEGACY_DISPLAY=0\n"
+        "fi\n"
+    )
+    target.write_text(source.replace(marker, block, 1), newline="\n")
+    print(f"patched {target}: bootstrap pass builds without the legacy display probes")
+
+
 def main():
     root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "unixnu")
     patch_source(root)
@@ -260,6 +293,7 @@ def main():
     patch_personality(root)
     patch_personality_cflags(root)
     patch_rootauth_message(root)
+    patch_bootstrap_legacy(root)
     patch_usb(root)
     patch_amp(root)
 
