@@ -446,6 +446,12 @@ process_cmd += ['-Wall', '-Wextra', '-Werror', '-mgeneral-regs-only',
                 '-I', str(ROOT / '.cache/xnu-work/osfmk'), '-I', str(ROOT / 'kits/caihong')]
 run(process_cmd, cwd=pr['directory'])
 
+compat_source = ROOT / 'kits/caihong/ShengCompat.c'
+compat_obj = OUT / 'ShengCompat.o'
+compat_cmd = [str(compat_source) if arg == str(geni_source) else str(compat_obj) if arg == str(geni_obj) else arg
+              for arg in process_cmd]
+run(compat_cmd, cwd=pr['directory'])
+
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeGOPPresenter'], text=True), end='')
 gop = ROOT / 'build/native-gop-presenter'
 gop_late = gop / 'NativeGOPPresenter.late.o'
@@ -459,7 +465,7 @@ require(code((gop / 'NativeGOPPresenter.o').read_bytes(), macho((gop / 'NativeGO
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'LegacyDisplayProbe.o',
-     geni_obj, OUT / 'BacklightProbe.o', backlight_late, gop_late])
+     geni_obj, compat_obj, OUT / 'BacklightProbe.o', backlight_late, gop_late])
 
 sources = [
     ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
@@ -479,6 +485,7 @@ sources = [
     ROOT / 'kits/caihong/BacklightProbe.cpp',
     ROOT / 'kits/caihong/GeniI2c.c',
     ROOT / 'kits/caihong/GeniI2c.h',
+    ROOT / 'kits/caihong/ShengCompat.c',
     ROOT / 'scripts/build-caihong-legacy-display.py',
 ]
 missing = [str(p.relative_to(ROOT)) for p in sources if not p.is_file()]
