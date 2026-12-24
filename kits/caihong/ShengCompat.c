@@ -67,3 +67,62 @@ void sheng_als_notify_display(int active)
 {
     (void)active;
 }
+
+/* Panel state shared with ArmCpu: zero means no external display is active and
+ * no platform idle hooks are installed. */
+volatile uint32_t native_external_display_active = 0;
+void (*arm64_platform_idle_enter_hook)(void) = 0;
+void (*arm64_platform_idle_resume_hook)(void) = 0;
+
+/* Optional GPU trace ABI (NativeGpuTrace.h): disabled, no records, empty dump. */
+int native_gpu_trace_enabled(void)
+{
+    return 0;
+}
+
+void native_gpu_trace_record(uint32_t event, uint32_t pid, const uint64_t *values, uint32_t count)
+{
+    (void)event;
+    (void)pid;
+    (void)values;
+    (void)count;
+}
+
+uint32_t native_gpu_trace_snapshot(void *out, uint32_t bytes)
+{
+    (void)out;
+    (void)bytes;
+    return 0;
+}
+
+/* UFS/DPU scanout mapping: state bit 31 clear means unavailable; no mapping. */
+volatile uint32_t native_ufs_dpu_state = 0;
+
+uint32_t native_ufs_dpu_map(unsigned slot, const uint64_t *pages, unsigned count)
+{
+    (void)slot;
+    (void)pages;
+    (void)count;
+    return 0;
+}
+
+/* DPU UBWC observation: report "not available", so the display keeps its
+ * plain linear scanout path. */
+bool native_dpu_ubwc_ready(void)
+{
+    return false;
+}
+
+void native_dpu_set_scanout_slot(unsigned slot, uint64_t physical)
+{
+    (void)slot;
+    (void)physical;
+}
+
+bool native_dpu_ubwc_companion_matches(uint64_t anchor_pa, const void *comp_desc, bool cur_active)
+{
+    (void)anchor_pa;
+    (void)comp_desc;
+    (void)cur_active;
+    return false;
+}
