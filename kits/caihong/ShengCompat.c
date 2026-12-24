@@ -208,3 +208,30 @@ void native_adreno_disarm_display_watch(void)
 void native_adreno_scanout_released(void)
 {
 }
+
+/* XNU boot-progress diagnostic (CONFIG_XNU_BOOT_PROGRESS=n on caihong): no
+ * progress stage publishing and no anchor repaint. prepare_scanout succeeds
+ * so the legacy display probe may take the scanout frame. */
+int boot_progress_pulse_anchor(uintptr_t base, uint64_t bytes, unsigned width, unsigned height, unsigned stride)
+{
+    (void)base;
+    (void)bytes;
+    (void)width;
+    (void)height;
+    (void)stride;
+    return 0;
+}
+
+int boot_progress_prepare_scanout(void)
+{
+    return 1;
+}
+
+void boot_progress_cancel_scanout(void)
+{
+}
+
+void boot_progress_stage(const char *message)
+{
+    (void)message;
+}
