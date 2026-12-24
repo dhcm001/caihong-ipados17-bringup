@@ -175,6 +175,11 @@ public:
   const OriginalLegacySwapRequest *request=nullptr;
   memcpy(&request,reinterpret_cast<const unsigned char *>(this)+5480,sizeof(request));return request;
  }
+ const OriginalLegacySwapRequest *queuedAfter(const OriginalLegacySwapRequest *request) const {
+  const OriginalLegacySwapRequest *next=nullptr;
+  if(!request)return nullptr;
+  memcpy(&next,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(next));return next;
+ }
  // The real normal scanout backend removes its pending head before calling
  // slot 295. Slot 312 is a discard path (terminal state 8), not presentation.
  // The queue is a tail queue (head at +5480, tail pointer at +5488, each request's next at +2960 and previous-link at +2968): taking the head
