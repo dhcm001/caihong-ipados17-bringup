@@ -341,10 +341,20 @@ jobs:
           ls -la /tmp/root-ramdisk.img
           # AMFI only runs binaries that are in the trust cache; without it the
           # kernel kills launchd with a codesigning SIGKILL right after exec.
-          trust=$(./unixnu ipsw fetch RestoreTrustCache -D ../device | tail -1)
-          echo "restore trust cache: $trust"
-          test -f "$trust"
-          ./unixnu build payload -D ../device --data-ramdisk /tmp/root-ramdisk.img --trust-cache "$trust"
+          # payload wants the DarwinBoot v2 container, not a raw IPSW cache: a
+          # raw RestoreTrustCache is a different file (v1, 5921 bytes here) and
+          # is refused by [payload] trust_cache_sha256. Build the two-module
+          # container (StaticTrustCache + Cryptex1,SystemTrustCache, 61356 B,
+          # sha256 7416ca4f...) that the board allow-list expects.
+          static=$(./unixnu ipsw fetch StaticTrustCache -D ../device | tail -1)
+          cryptex=$(./unixnu ipsw fetch Cryptex1,SystemTrustCache -D ../device | tail -1)
+          echo "static trust cache: $static"
+          echo "cryptex trust cache: $cryptex"
+          test -f "$static"
+          test -f "$cryptex"
+          python3 ../device/scripts/make-trustcache.py /tmp/caihong-trustcache.bin "$static" "$cryptex"
+          shasum -a 256 /tmp/caihong-trustcache.bin
+          ./unixnu build payload -D ../device --data-ramdisk /tmp/root-ramdisk.img --trust-cache /tmp/caihong-trustcache.bin
 
       - name: Report the root image size
         working-directory: unixnu
