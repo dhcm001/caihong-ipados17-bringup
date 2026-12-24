@@ -23,13 +23,32 @@ import subprocess
 XNU_COMMIT = "d8b80295118ef25ac3a784134bcf95cd8e88109f"
 
 
+def xnu_checkout(root):
+    """The pinned XNU worktree: the legacy refer/xnu, else the out/feeds cache.
+
+    UniXNU keeps git references in out/feeds/<name>-<hash> after `unixnu fetch`;
+    the hashed directory name is not stable, so match it by its HEAD commit.
+    """
+    candidates = [root / "refer" / "xnu"]
+    feeds = root / "out" / "feeds"
+    if feeds.is_dir():
+        candidates += sorted(path for path in feeds.glob("xnu-*") if path.is_dir())
+    for candidate in candidates:
+        if not (candidate / ".git").exists():
+            continue
+        try:
+            revision = subprocess.check_output(
+                ["git", "-C", str(candidate), "rev-parse", "HEAD"], text=True).strip()
+        except subprocess.CalledProcessError:
+            continue
+        if revision == XNU_COMMIT:
+            return candidate
+    raise SystemExit(f"no XNU {XNU_COMMIT} checkout under {root}/refer/xnu or {root}/out/feeds")
+
+
 def patch_usb(root):
     """Generate a board-only XNU patch, present in bootstrap and final builds."""
-    xnu = root / "refer" / "xnu"
-    revision = subprocess.check_output(
-        ["git", "-C", str(xnu), "rev-parse", "HEAD"], text=True).strip()
-    if revision != XNU_COMMIT:
-        raise SystemExit(f"USB integration expects XNU {XNU_COMMIT}, got {revision}")
+    xnu = xnu_checkout(root)
     device_scripts = pathlib.Path(__file__).resolve().parents[2] / "scripts"
     chunks = []
 
