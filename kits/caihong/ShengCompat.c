@@ -126,3 +126,85 @@ bool native_dpu_ubwc_companion_matches(uint64_t anchor_pa, const void *comp_desc
     (void)cur_active;
     return false;
 }
+
+bool native_dpu_retain_ubwc_companion(uint64_t anchor_pa, void **out_comp, uint32_t *out_total_bytes,
+                                      uint32_t *out_pixel_offset, uint32_t *out_pitch, uint32_t *out_flag_pitch)
+{
+    (void)anchor_pa;
+    (void)out_comp;
+    (void)out_total_bytes;
+    (void)out_pixel_offset;
+    (void)out_pitch;
+    (void)out_flag_pitch;
+    return false;
+}
+
+/* Adreno fence observation without a GPU driver: report an immediately
+ * completed fence (submitted == retired == 0). The display then retires each
+ * swap at once, matching its CPU-only early exit when no GPU fence interface
+ * is linked, instead of waiting on a fence that never advances. */
+bool native_adreno_surface_fence(uint64_t first_pa, uint64_t mid_pa, uint64_t last_pa, void *info)
+{
+    (void)first_pa;
+    (void)mid_pa;
+    (void)last_pa;
+    (void)info;
+    return true;
+}
+
+bool native_adreno_both_rings_fences(uint32_t *r0_sub, uint32_t *r0_hw, uint32_t *r1_sub, uint32_t *r1_hw)
+{
+    (void)r0_sub;
+    (void)r0_hw;
+    (void)r1_sub;
+    (void)r1_hw;
+    return false;
+}
+
+bool native_adreno_fences_detail(uint32_t *submitted, uint32_t *retired, uint32_t *detail)
+{
+    *submitted = 0;
+    *retired = 0;
+    if (detail) {
+        detail[0] = 0;
+        detail[1] = 0;
+        detail[2] = 0;
+    }
+    return true;
+}
+
+bool native_adreno_fences(uint32_t *submitted, uint32_t *retired)
+{
+    *submitted = 0;
+    *retired = 0;
+    return true;
+}
+
+bool native_adreno_ring_done_lockfree(uint32_t ring_done[2], uint32_t *recovery_epoch)
+{
+    (void)ring_done;
+    (void)recovery_epoch;
+    return false;
+}
+
+void native_adreno_register_display_wake(void (*cb)(void *ctx), void *ctx)
+{
+    (void)cb;
+    (void)ctx;
+}
+
+void native_adreno_arm_display_watch(uint32_t r0_target, uint32_t r1_target, uint32_t global_target, bool use_surface)
+{
+    (void)r0_target;
+    (void)r1_target;
+    (void)global_target;
+    (void)use_surface;
+}
+
+void native_adreno_disarm_display_watch(void)
+{
+}
+
+void native_adreno_scanout_released(void)
+{
+}
